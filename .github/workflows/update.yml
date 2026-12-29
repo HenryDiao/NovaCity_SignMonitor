@@ -1,11 +1,10 @@
 name: 更新国誉星城网签数据
 
+# 说明：GitHub Actions 的境外服务器无法访问 bjjs.zjw.beijing.gov.cn（Network is unreachable），
+# 因此定时抓取已停用，改由本机 fetch.py 抓取后自动推送 data/ 到本仓库，GitHub Pages 随之更新。
+# 保留手动触发入口，便于日后网络条件变化时重新启用。
 on:
-  schedule:
-    # GitHub Actions 使用 UTC；北京时间 09:00 / 15:00 对应 UTC 01:00 / 07:00
-    - cron: '0 1 * * *'
-    - cron: '0 7 * * *'
-  workflow_dispatch:  # 支持在网页手动触发测试
+  workflow_dispatch:
 
 permissions:
   contents: write
