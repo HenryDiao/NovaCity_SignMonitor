@@ -11,7 +11,81 @@
 import os, re, json, time, urllib.request, urllib.error, urllib.parse
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from lxml import html
+from html.parser import HTMLParser
+
+
+# ---------- 轻量 HTML DOM 解析（仅用 Python 标准库，免第三方依赖） ----------
+class Node:
+    __slots__ = ('tag', 'attrs', 'parent', 'children')
+
+    def __init__(self, tag, attrs=None, parent=None):
+        self.tag = tag
+        self.attrs = dict(attrs or [])
+        self.parent = parent
+        self.children = []
+
+    def text_content(self):
+        out = []
+        for c in self.children:
+            out.append(c if isinstance(c, str) else c.text_content())
+        return ''.join(out)
+
+    def get(self, key, default=None):
+        return self.attrs.get(key, default)
+
+    def getparent(self):
+        return self.parent
+
+    def iters(self):
+        yield self
+        for c in self.children:
+            if isinstance(c, Node):
+                yield from c.iters()
+
+    def find_all(self, tag, pred=None):
+        return [n for n in self.iters() if n.tag == tag and (pred is None or pred(n))]
+
+    def child_tags(self, tag):
+        return [c for c in self.children if isinstance(c, Node) and c.tag == tag]
+
+
+class _TreeBuilder(HTMLParser):
+    VOID = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+            'link', 'meta', 'param', 'source', 'track', 'wbr'}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.root = Node('#document')
+        self.cur = self.root
+
+    def handle_starttag(self, tag, attrs):
+        n = Node(tag, attrs, self.cur)
+        self.cur.children.append(n)
+        if tag not in self.VOID:
+            self.cur = n
+
+    def handle_startendtag(self, tag, attrs):
+        self.cur.children.append(Node(tag, attrs, self.cur))
+
+    def handle_endtag(self, tag):
+        p = self.cur
+        while p is not None and p.tag != tag:
+            p = p.parent
+        if p is not None and p.parent is not None:
+            self.cur = p.parent
+
+    def handle_data(self, data):
+        self.cur.children.append(data)
+
+
+class html:
+    @staticmethod
+    def fromstring(s):
+        b = _TreeBuilder()
+        b.feed(s)
+        b.close()
+        return b.root
+
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE, 'data')
@@ -80,7 +154,7 @@ def parse_project(pid):
 
     # 楼盘表行：从含 pageId=320833 的链接往上找 tr
     buildings = {}
-    for a in doc.xpath('//a[contains(@href,"pageId=320833")]'):
+    for a in doc.find_all('a', lambda n: 'pageId=320833' in (n.get('href') or '')):
         href = a.get('href', '')
         mb = re.search(r'buildingId=(\d+)', href)
         if not mb:
@@ -91,7 +165,7 @@ def parse_project(pid):
             tr = tr.getparent()
         if tr is None:
             continue
-        tds = [txt(t) for t in tr.xpath('./td')]
+        tds = [txt(t) for t in tr.child_tags('td')]
         if len(tds) >= 5:
             buildings[bid] = {
                 'id': bid, 'name': tds[0], 'approved_count': tds[1],
@@ -104,7 +178,7 @@ def parse_project(pid):
     if total_declared > len(buildings):
         ms = fetch(f'{HOST}/eportal/ui?pageId=411612&systemId=2&srcId=1&id={pid}&rowcount={total_declared}')
         sdoc = html.fromstring(ms)
-        for a in sdoc.xpath('//a[.//img]'):
+        for a in sdoc.find_all('a', lambda n: bool(n.find_all('img'))):
             mb = re.search(r'buildingId=(\d+)', a.get('href', ''))
             if not mb:
                 continue
@@ -114,7 +188,7 @@ def parse_project(pid):
                 tr = tr.getparent()
             if tr is None:
                 continue
-            tds = [txt(t) for t in tr.xpath('./td')]
+            tds = [txt(t) for t in tr.child_tags('td')]
             if len(tds) >= 5 and bid not in buildings:
                 buildings[bid] = {
                     'id': bid, 'name': tds[0], 'approved_count': tds[1],
@@ -123,8 +197,8 @@ def parse_project(pid):
 
     # 期房签约统计
     stats = []
-    for tr in doc.xpath('//tr'):
-        tds = [txt(t) for t in tr.xpath('./td')]
+    for tr in doc.find_all('tr'):
+        tds = [txt(t) for t in tr.child_tags('td')]
         if len(tds) == 4 and re.fullmatch(r'[\d.]+', tds[1]) and re.fullmatch(r'[\d.]+', tds[2]) and re.fullmatch(r'[\d.]+', tds[3]):
             if tds[0] in ('住宅', '车位', '商业', '办公', '库房', '地下仓储', '其他') or '住宅' in tds[0] or '车位' in tds[0]:
                 stats.append({'usage': tds[0], 'signed_count': int(float(tds[1])),
@@ -161,17 +235,17 @@ def parse_building(pid, building):
 
     units = []
     # 楼层表：tr 中前两列为自然楼层/销售楼层，第三列为房号 div
-    for tr in doc.xpath('//tr'):
-        tds = tr.xpath('./td')
+    for tr in doc.find_all('tr'):
+        tds = tr.child_tags('td')
         if len(tds) < 3:
             continue
         f_natural = txt(tds[0])
         f_sale = txt(tds[1])
         if not (re.fullmatch(r'-?\d+', f_natural) or f_natural in ('夹层', '附属机房层', '')):
             continue
-        divs = tds[2].xpath('.//div[contains(@style,"background:") and .//a]')
+        divs = tds[2].find_all('div', lambda n: 'background:' in (n.get('style') or '') and bool(n.find_all('a')))
         for d in divs:
-            a = d.xpath('.//a')[0]
+            a = d.find_all('a')[0]
             house_no = txt(a)
             if not house_no:
                 continue
