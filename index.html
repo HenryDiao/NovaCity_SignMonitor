@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>国誉星城 · 网签监测看板</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">GY</div>
+      <div>
+        <h1>国誉星城 · 网签监测</h1>
+        <p class="sub">星洵家园 / 誉淙家园 · 北京市住建委官方公示数据</p>
+      </div>
+    </div>
+    <div class="meta">
+      <span class="pill pulse"><i></i> 自动更新 · 每日 09:00 / 15:00</span>
+      <span class="updatetime">最近抓取：<b id="updatedAt">—</b></span>
+    </div>
+  </header>
+
+  <nav class="nav">
+    <a href="#overview">总览</a>
+    <a href="#trend">趋势对比</a>
+    <a href="#newlist">新增签约</a>
+    <a href="#units">逐套楼盘表</a>
+  </nav>
+
+  <section id="overview">
+    <div class="kpi-grid" id="kpiGrid"></div>
+    <div class="card">
+      <div class="card-head"><h2>预售证与签约总览</h2><span class="hint">数据源：北京市住建委期房签约统计 + 楼盘表逐套汇总</span></div>
+      <div class="table-scroll"><table class="tbl" id="projTable"></table></div>
+    </div>
+  </section>
+
+  <section id="trend">
+    <div class="card">
+      <div class="card-head"><h2>成交均价走势</h2><span class="hint">按官方期房签约统计的加权成交均价（元/㎡）</span></div>
+      <div id="priceChart" class="chart"></div>
+    </div>
+    <div class="chart-row">
+      <div class="card">
+        <div class="card-head"><h2>每次更新新增签约套数</h2><span class="hint">与上一次抓取逐套状态对比</span></div>
+        <div id="addChart" class="chart"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>累计签约走势</h2><span class="hint">住宅累计已签约套数</span></div>
+        <div id="cumChart" class="chart"></div>
+      </div>
+    </div>
+    <div id="trendNotice" class="notice"></div>
+  </section>
+
+  <section id="newlist">
+    <div class="card">
+      <div class="card-head">
+        <h2>新增签约明细</h2>
+        <div class="controls">
+          <label>对比批次</label>
+          <select id="batchSelect"></select>
+        </div>
+      </div>
+      <div id="newListBody"></div>
+    </div>
+  </section>
+
+  <section id="units">
+    <div class="card">
+      <div class="card-head"><h2>逐套楼盘表</h2><span class="hint">颜色对应官方销售状态，点击房号查看户型/面积/拟售单价</span></div>
+      <div class="unit-toolbar">
+        <div class="seg" id="projTabs"></div>
+        <div class="row2">
+          <div class="seg small" id="bldgTabs"></div>
+          <div class="view-toggle">
+            <button id="btnGrid" class="active">楼层图</button>
+            <button id="btnTable">列表</button>
+          </div>
+        </div>
+        <div class="filterbar" id="statusFilter"></div>
+      </div>
+      <div id="bldgSummary" class="bldg-summary"></div>
+      <div id="unitContent"></div>
+    </div>
+  </section>
+
+  <footer>
+    <p>数据来源：北京市住房和城乡建设委员会 · 商品房预售项目公示（bjjs.zjw.beijing.gov.cn）。销售状态于每日凌晨更新，前一日认购/签约次日标识。</p>
+    <p id="footMeta"></p>
+  </footer>
+</div>
+
+<div id="modal" class="modal" onclick="if(event.target===this)closeModal()">
+  <div class="modal-box">
+    <button class="modal-close" onclick="closeModal()">×</button>
+    <div id="modalBody"></div>
+  </div>
+</div>
+
+<script src="data/data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
