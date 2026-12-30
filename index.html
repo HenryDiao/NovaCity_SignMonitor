@@ -24,27 +24,49 @@
 
   <nav class="nav">
     <a href="#overview">总览</a>
+    <a href="#segment">面积段分析</a>
     <a href="#trend">趋势对比</a>
     <a href="#newlist">新增签约</a>
+    <a href="#ranking">楼栋排行</a>
+    <a href="#timeline">变动时间轴</a>
     <a href="#units">逐套楼盘表</a>
   </nav>
 
   <section id="overview">
     <div class="kpi-grid" id="kpiGrid"></div>
     <div class="card">
+      <div class="card-head">
+        <h2>近期签约汇总</h2>
+        <div class="seg small" id="rangeTabs"></div>
+      </div>
+      <div id="recentBody" class="recent-grid"></div>
+    </div>
+    <div class="card">
       <div class="card-head"><h2>预售证与签约总览</h2><span class="hint">数据源：北京市住建委期房签约统计 + 楼盘表逐套汇总</span></div>
       <div class="table-scroll"><table class="tbl" id="projTable"></table></div>
     </div>
   </section>
 
+  <section id="segment">
+    <div class="card">
+      <div class="card-head"><h2>面积段价格分析</h2><span class="hint">住宅按 81 / 97 / 112 / 126 四档面积段分别统计；混合面积段的批次不强行拆分</span></div>
+      <div class="table-scroll"><table class="tbl" id="segTable"></table></div>
+      <div id="segNotice" class="hint" style="margin-top:10px;line-height:1.7"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>分面积段新增成交均价走势</h2><span class="hint">仅当同批次同预售证新增住宅全部属于单一面积段时绘制该点</span></div>
+      <div id="segChart" class="chart"></div>
+    </div>
+  </section>
+
   <section id="trend">
     <div class="card">
-      <div class="card-head"><h2>成交均价走势</h2><span class="hint">按官方期房签约统计的加权成交均价（元/㎡）</span></div>
+      <div class="card-head"><h2>东西区整体成交均价走势</h2><span class="hint">按官方期房签约统计的住宅加权成交均价（元/㎡）</span></div>
       <div id="priceChart" class="chart"></div>
     </div>
     <div class="chart-row">
       <div class="card">
-        <div class="card-head"><h2>每次更新新增签约套数</h2><span class="hint">与上一次抓取逐套状态对比</span></div>
+        <div class="card-head"><h2>每次更新新增签约套数</h2><span class="hint">住宅 / 车位 / 库房分开统计</span></div>
         <div id="addChart" class="chart"></div>
       </div>
       <div class="card">
@@ -67,14 +89,28 @@
       <div id="newListBody"></div>
     </div>
     <div class="card">
-      <div class="card-head"><h2>新增成交价反推</h2><span class="hint">由官方累计「面积 × 均价」差额反推，仅按预售证/用途汇总，非单套实际成交价</span></div>
+      <div class="card-head"><h2>新增成交价反推与拟售价对比</h2><span class="hint">按预售证/用途/面积段反推，含折扣率；混合面积段不拆分</span></div>
       <div id="priceDeltaBody"></div>
+    </div>
+  </section>
+
+  <section id="ranking">
+    <div class="card">
+      <div class="card-head"><h2>楼栋去化排行</h2><span class="hint">按住宅已签约比例排序，直观比较各楼栋去化速度</span></div>
+      <div id="rankingBody"></div>
+    </div>
+  </section>
+
+  <section id="timeline">
+    <div class="card">
+      <div class="card-head"><h2>历史变动时间轴</h2><span class="hint">按时间倒序汇总每次抓取的新增房源与反推价格</span></div>
+      <div id="timelineBody"></div>
     </div>
   </section>
 
   <section id="units">
     <div class="card">
-      <div class="card-head"><h2>逐套楼盘表</h2><span class="hint">颜色对应官方销售状态，点击房号查看户型/面积/拟售单价</span></div>
+      <div class="card-head"><h2>逐套楼盘表</h2><span class="hint">颜色对应官方销售状态，点击房号查看户型/面积/拟售单价；支持筛选与导出 CSV</span></div>
       <div class="unit-toolbar">
         <div class="seg" id="projTabs"></div>
         <div class="row2">
@@ -85,9 +121,14 @@
           </div>
         </div>
         <div class="filterbar" id="statusFilter"></div>
+        <div class="filterbar" id="extraFilter"></div>
       </div>
       <div id="bldgSummary" class="bldg-summary"></div>
       <div id="unitContent"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
+        <button class="export-btn" id="btnExportCsv">导出当前筛选 CSV</button>
+        <button class="export-btn" id="btnExportAll">导出全部逐套 CSV</button>
+      </div>
     </div>
   </section>
 
