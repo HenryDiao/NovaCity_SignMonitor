@@ -155,10 +155,25 @@ function renderSegTable() {
     <thead><tr><th>面积段</th><th>批准套数</th><th>已签约</th><th>去化率</th>
     <th>拟售均价(元/㎡)</th><th>反推成交均价(元/㎡)</th><th>反推样本</th><th>成交/拟售</th></tr></thead>
     <tbody>${rows}</tbody>`;
+  // 东西区官方累计均价对照（最可靠的整体价格口径）
+  let wAmt = 0, wArea = 0, eAmt = 0, eArea = 0;
+  D.projects.forEach(p => {
+    const st = (p.stats || []).find(s => s.usage === '住宅');
+    if (!st) return;
+    if (p.zone === '西区') { wAmt += st.signed_area * st.avg_price; wArea += st.signed_area; }
+    else { eAmt += st.signed_area * st.avg_price; eArea += st.signed_area; }
+  });
+  const wAvg = wArea ? wAmt / wArea : 0, eAvg = eArea ? eAmt / eArea : 0;
+  const diff = wAvg - eAvg;
   document.getElementById('segNotice').innerHTML =
-    '面积段按「房源详情面积 → 同楼栋同单元同户位推断 → 同楼栋推断」归属（81/97/112/126 四档）；' +
-    '官方仅公示「预售证 × 用途」的累计面积与均价，故仅当同批次同预售证新增住宅全部属于单一面积段时，才把反推均价计入该面积段，混合面积段一律不计入。' +
-    '东西区整体网签均价在下方「整体成交均价走势」中保留。';
+    `<div style="padding:10px 14px;background:var(--bg2);border:1px solid var(--line);border-radius:8px;margin-bottom:10px">
+      <b>官方累计均价对照（整体口径，最可靠）</b>：西区 <b style="color:var(--up)">${fmt(wAvg)} 元/㎡</b>（${fmt(wArea)}㎡） vs
+      东区 <b>${fmt(eAvg)} 元/㎡</b>（${fmt(eArea)}㎡） → 西区高 <b style="color:var(--up)">${fmt(diff)} 元/㎡（+${(diff / eAvg * 100).toFixed(1)}%）</b>。
+      上表「反推成交均价」仅来自<b>个别单一面积段批次</b>（样本有限、受楼层/特价影响），不能代表该面积段整体价格。
+    </div>
+    面积段按「房源详情面积 → 同楼栋同单元同户位推断 → 同楼栋推断」归属（81/97/112/126 四档）；
+    官方仅公示「预售证 × 用途」的累计面积与均价，故仅当同批次同预售证新增住宅全部属于单一面积段时才反推该面积段均价，混合面积段一律不计入。
+    官方公示的成交均价与拟售均价均按建筑面积计算；该项目实际网签价普遍比拟售价低约 20%~30%（如东区 1# 8 套 112㎡ 官方公示成交均价 44,731.46 元/㎡，拟售 62,364.85 元/㎡）。`;
 }
 
 /* ---------- 分面积段新增成交均价走势 ---------- */
@@ -361,10 +376,22 @@ function renderNewList(idx) {
     return;
   }
   const rows = pd.map(d => {
-    const base = d.listed_avg || d.listed_ref;
-    const baseLabel = d.listed_avg ? fmt(d.listed_avg) : (d.listed_ref ? fmt(d.listed_ref) + '（面积段参考）' : '—');
-    const disc = d.discount_pct != null
-      ? `<span class="${d.discount_pct < 0 ? 'down' : 'up'}">${d.discount_pct >= 0 ? '+' : ''}${fmt(d.discount_pct)}%</span>` : '—';
+    // 优先取对应楼栋的拟售均价，其次全盘同面积段拟售均价
+    let bldgRef = null, bldgName = '';
+    if (d.units && d.units.length) {
+      bldgName = d.units[0].split('·')[1] || '';
+      for (const p of D.projects) {
+        const b = (p.buildings || []).find(x => x.name === bldgName && x.listed_price);
+        if (b) { bldgRef = Number(b.listed_price); break; }
+      }
+    }
+    const base = d.listed_avg || bldgRef || d.listed_ref;
+    const relPct = base ? (d.delta_avg_price / base - 1) * 100 : null;
+    const baseLabel = d.listed_avg ? fmt(d.listed_avg)
+      : (bldgRef ? fmt(bldgRef) + '（' + bldgName + '拟售）'
+      : (d.listed_ref ? fmt(d.listed_ref) + '（面积段参考）' : '—'));
+    const disc = relPct != null
+      ? `<span class="${relPct < 0 ? 'down' : 'up'}">${relPct >= 0 ? '+' : ''}${fmt(relPct)}%</span>` : '—';
     const tag = d.single_unit ? '<span class="tag" style="color:var(--accent2);border-color:var(--accent2)">单套精确反推</span>' : '';
     return `<tr>
       <td><div class="name">${d.project}</div><span class="tag">${d.label}</span></td>
