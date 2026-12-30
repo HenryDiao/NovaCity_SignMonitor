@@ -147,7 +147,7 @@ function renderCharts() {
   lineChart(document.getElementById('cumChart'), H, d => (d.residential_signed != null ? d.residential_signed : d.total_signed), '#38d9c0', ' 套');
   const notice = document.getElementById('trendNotice');
   if (H.length <= 1) {
-    notice.textContent = '提示：首次抓取已建立基线，趋势图将在每天 09:00 / 15:00 自动更新后逐步显示新增签约与均价变化曲线。';
+    notice.textContent = '提示：首次抓取已建立基线，趋势图将在每天 11:00 / 17:00 自动更新后逐步显示新增签约与均价变化曲线。';
   } else {
     const first = H[0], last = H[H.length - 1];
     const dp = (last.weighted_price - first.weighted_price).toFixed(2);
