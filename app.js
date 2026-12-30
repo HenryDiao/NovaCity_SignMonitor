@@ -30,11 +30,19 @@ function renderKPI() {
   const rUnits = t.residential_units != null ? t.residential_units : (bc['住宅'] ? bc['住宅'].units : 0);
   const rSigned = t.residential_signed != null ? t.residential_signed : (bc['住宅'] ? bc['住宅'].signed : 0);
   const rate = rUnits ? (rSigned / rUnits * 100).toFixed(1) : '0.0';
+  const H = D.history || [];
+  let lastNew = null;
+  for (let i = H.length - 1; i >= 1; i--) {
+    if ((H[i].new_signed_count || 0) > 0) { lastNew = H[i]; break; }
+  }
+  const nc = lastNew ? (lastNew.new_counts || {}) : (t.new_counts || {});
+  const nRes = nc['住宅'] != null ? nc['住宅'] : (lastNew ? lastNew.new_signed_count : (t.new_signed_count || 0));
   const items = [
     { lab: '住宅已签约（逐套）', val: fmtInt(rSigned), unit: '套', foot: `住宅批准销售 ${fmtInt(rUnits)} 套`, cls: 'red' },
     { lab: '住宅去化率', val: rate, unit: '%', foot: '住宅已签约 / 住宅批准销售', cls: 'green' },
     { lab: '住宅成交加权均价', val: fmt(t.weighted_price), unit: '元/㎡', foot: '官方期房签约统计', cls: '' },
-    { lab: '本次新增签约', val: '+' + fmtInt(t.new_signed_count), unit: '套', foot: `抓取时间 ${D.updated_at || ''}`, cls: 'orange' },
+    { lab: '最近一次新增住宅', val: '+' + fmtInt(nRes), unit: '套',
+      foot: `车位 +${fmtInt(nc['车位'] || 0)} 个 · 库房 +${fmtInt(nc['库房'] || 0)} 套${lastNew ? ' · ' + shortTime(lastNew.ts) : ''}`, cls: 'orange' },
     { lab: '车位 / 库房已签约', val: fmtInt((bc['车位'] ? bc['车位'].signed : 0)), unit: '套',
       foot: `车位 ${fmtInt(bc['车位'] ? bc['车位'].units : 0)} 套 · 库房 ${fmtInt(bc['库房'] ? bc['库房'].units : 0)} 套`, cls: '' },
   ];
@@ -140,10 +148,53 @@ function barChart(el, data, getY, color, unit) {
   el.innerHTML = svgWrap(w, h, g);
 }
 
+function stackedBarChart(el, data) {
+  const w = 620, h = 220, pad = { l: 48, r: 16, t: 18, b: 38 };
+  const iw = w - pad.l - pad.r, ih = h - pad.t - pad.b;
+  if (!data.length) { el.innerHTML = '<div class="empty">暂无数据</div>'; return; }
+  const getParts = d => {
+    const nc = d.new_counts || {};
+    if (nc['住宅'] != null) return [nc['住宅'] || 0, nc['车位'] || 0, nc['库房'] || 0];
+    return [d.new_signed_count || 0, 0, 0];
+  };
+  const totals = data.map(d => getParts(d).reduce((a, b) => a + b, 0));
+  const ymax = niceMax(Math.max(...totals, 1) * 1.2);
+  let g = '';
+  for (let k = 0; k <= 4; k++) {
+    const y = pad.t + ih * k / 4;
+    g += `<line x1="${pad.l}" y1="${y}" x2="${w - pad.r}" y2="${y}" stroke="#2a3446" stroke-width="1"/>
+          <text x="${pad.l - 8}" y="${y + 4}" fill="#64748b" font-size="10" text-anchor="end">${Math.round(ymax - ymax * k / 4)}</text>`;
+  }
+  const slot = iw / data.length, bw = Math.min(42, slot * 0.55);
+  const palette = ['#ef5350', '#f5a742', '#8b9bb4'];
+  const names = ['住宅', '车位', '库房'];
+  data.forEach((d, i) => {
+    const parts = getParts(d), total = parts.reduce((a, b) => a + b, 0);
+    const x = pad.l + slot * i + (slot - bw) / 2;
+    let acc = 0;
+    parts.forEach((v, j) => {
+      if (v <= 0) return;
+      const bh = v / ymax * ih;
+      const y = pad.t + ih - (acc + v) / ymax * ih;
+      g += `<rect x="${x}" y="${y}" width="${bw}" height="${bh}" fill="${palette[j]}" opacity="0.9">
+              <title>${shortTime(d.ts)} ${names[j]} +${v}</title></rect>`;
+      acc += v;
+    });
+    if (total > 0)
+      g += `<text x="${x + bw / 2}" y="${pad.t + ih - total / ymax * ih - 6}" fill="#e8edf5" font-size="10" font-weight="600" text-anchor="middle">+${total}</text>`;
+    if (data.length <= 12 || i % Math.ceil(data.length / 8) === 0 || i === data.length - 1)
+      g += `<text x="${x + bw / 2}" y="${h - 12}" fill="#64748b" font-size="9.5" text-anchor="middle">${shortTime(d.ts)}</text>`;
+  });
+  g += `<g transform="translate(${pad.l},${h - 2})">` + names.map((n, j) =>
+    `<rect x="${j * 62}" y="-8" width="9" height="9" rx="2" fill="${palette[j]}"/>
+     <text x="${j * 62 + 13}" y="0" fill="#64748b" font-size="9.5">${n}</text>`).join('') + '</g>';
+  el.innerHTML = svgWrap(w, h, g);
+}
+
 function renderCharts() {
   const H = D.history || [];
   lineChart(document.getElementById('priceChart'), H, d => d.weighted_price, '#6c8cff', ' 元/㎡');
-  barChart(document.getElementById('addChart'), H.slice(-16), d => d.new_signed_count, '#ef5350', ' 套');
+  stackedBarChart(document.getElementById('addChart'), H.slice(-16));
   lineChart(document.getElementById('cumChart'), H, d => (d.residential_signed != null ? d.residential_signed : d.total_signed), '#38d9c0', ' 套');
   const notice = document.getElementById('trendNotice');
   if (H.length <= 1) {
@@ -162,23 +213,87 @@ function renderBatchSelect() {
   const sel = document.getElementById('batchSelect');
   sel.innerHTML = H.slice().reverse().map((h, idx) => {
     const realIdx = H.length - 1 - idx;
-    return `<option value="${realIdx}">${h.ts} · 新增 ${h.new_signed_count} 套</option>`;
+    const nc = h.new_counts || {};
+    const label = nc['住宅'] != null
+      ? `住宅 +${nc['住宅']} / 车位 +${nc['车位'] || 0}`
+      : `新增 ${h.new_signed_count} 套`;
+    return `<option value="${realIdx}">${h.ts} · ${label}</option>`;
   }).join('');
   sel.onchange = () => renderNewList(Number(sel.value));
-  renderNewList(H.length - 1);
+  // 默认定位到最近一次有新增的批次
+  let lastNew = -1;
+  for (let i = H.length - 1; i >= 1; i--) {
+    if ((H[i].new_signed_count || 0) > 0) { lastNew = i; break; }
+  }
+  const defaultIdx = lastNew >= 0 ? lastNew : H.length - 1;
+  sel.value = String(defaultIdx);
+  renderNewList(defaultIdx);
 }
 function renderNewList(idx) {
   const h = (D.history || [])[idx];
   const box = document.getElementById('newListBody');
-  if (!h) { box.innerHTML = '<div class="empty">暂无记录</div>'; return; }
+  const pbox = document.getElementById('priceDeltaBody');
+  if (!h) { box.innerHTML = '<div class="empty">暂无记录</div>'; pbox.innerHTML = ''; return; }
+
+  const byCat = h.new_by_category || {};
   const list = h.new_units || [];
   if (idx === 0) {
     box.innerHTML = '<div class="empty">该批次为首次抓取基线，无对比数据。</div>';
   } else if (!list.length) {
     box.innerHTML = '<div class="empty">与上一次抓取相比，本批次无新增签约房源。</div>';
   } else {
-    box.innerHTML = `<div style="font-size:12px;color:var(--muted);margin-bottom:10px">共 <b style="color:var(--up)">${list.length}</b> 套由「未签约」转为「网上联机备案/已签约」：</div>
-      <div class="newlist">${list.map(x => `<div class="newitem">${x}</div>`).join('')}</div>`;
+    const cats = ['住宅', '车位', '库房'].filter(c => byCat[c] && byCat[c].count);
+    const groups = cats.length ? cats.map(c => {
+      const extra = c === '住宅' ? '套' : (c === '车位' ? '个' : '套');
+      return `<div style="margin-bottom:14px">
+        <div style="font-size:12.5px;font-weight:650;margin-bottom:7px;color:${c === '住宅' ? 'var(--up)' : 'var(--accent2)'}">
+          ${c}新增 <b>${byCat[c].count}</b> ${extra}</div>
+        <div class="newlist">${byCat[c].units.map(x => `<div class="newitem">${x}</div>`).join('')}</div>
+      </div>`;
+    }).join('') : `<div class="newlist">${list.map(x => `<div class="newitem">${x}</div>`).join('')}</div>`;
+    box.innerHTML = `<div style="font-size:12px;color:var(--muted);margin-bottom:10px">
+      共 <b style="color:var(--up)">${(byCat['住宅'] || {}).count || 0}</b> 套住宅、
+      <b style="color:var(--accent2)">${(byCat['车位'] || {}).count || 0}</b> 个车位由「未签约」转为「网上联机备案/已签约」（住宅与车位分开统计）：</div>${groups}`;
+  }
+
+  // 反推成交价表
+  const pd = h.price_delta || [];
+  if (!pd.length) {
+    pbox.innerHTML = '<div class="empty">本批次无可反推的新增成交数据。</div>';
+  } else {
+    const rows = pd.map(d => {
+      const tag = d.single_unit ? '<span class="tag" style="color:var(--accent2);border-color:var(--accent2)">单套精确反推</span>' : '';
+      return `<tr>
+        <td><div class="name">${d.project}</div><span class="tag">${d.label}</span></td>
+        <td>${d.usage}</td>
+        <td class="num"><b>+${d.delta_count}</b></td>
+        <td class="num">${fmt(d.delta_area)} ㎡</td>
+        <td class="num">¥ ${fmt(d.delta_amount / 10000)} 万</td>
+        <td class="num" style="color:var(--up)"><b>${fmt(d.delta_avg_price)}</b> 元/㎡</td>
+        <td class="num">±${fmt(d.error)}</td>
+        <td class="num">${fmt(d.cum_avg_price)} → ${fmt(d.prev_avg_price)}</td>
+        <td style="text-align:left;white-space:normal;min-width:180px">${d.units.map(u => `<div>${u}</div>`).join('')} ${tag}</td>
+      </tr>`;
+    }).join('');
+    const resRows = pd.filter(d => d.category === '住宅');
+    const resAmt = resRows.reduce((s, d) => s + d.delta_amount, 0);
+    const resArea = resRows.reduce((s, d) => s + d.delta_area, 0);
+    const resCnt = resRows.reduce((s, d) => s + d.delta_count, 0);
+    const resAvg = resArea ? resAmt / resArea : 0;
+    pbox.innerHTML = `
+      <div style="font-size:12px;color:var(--muted);margin-bottom:10px">
+        本批次住宅新增 <b style="color:var(--up)">${resCnt} 套 / ${fmt(resArea)} ㎡</b>，反推合计成交金额约
+        <b>¥ ${fmt(resAmt / 10000)} 万</b>，新增住宅均价约 <b style="color:var(--up)">${fmt(resAvg)} 元/㎡</b>。
+        （车位另计，不混入住宅）</div>
+      <div class="table-scroll"><table class="tbl"><thead><tr>
+        <th>案名 / 范围</th><th>用途</th><th>新增套数</th><th>新增面积</th><th>反推新增总额</th>
+        <th>反推新增均价</th><th>误差上界</th><th>累计均价 新←旧</th><th>对应房号</th>
+      </tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="hint" style="margin-top:10px;line-height:1.7">
+        原理：官方公示每个预售证、每种用途的「累计签约面积 × 累计成交均价」，两次相减即得新增总金额与新增均价。
+        官网不公开单套实际成交价（合同查询需买方姓名/证件号/密码），因此多套同时新增时只能得到该批次合计与平均价，无法拆出每一套各自价格；
+        若某证某用途当次仅新增 1 套，则该套的成交均价与总价即为精确反推值。误差来自官方均价与面积保留两位小数，通常仅 ±0.1~1 元/㎡。
+      </div>`;
   }
 }
 
