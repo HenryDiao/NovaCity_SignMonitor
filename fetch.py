@@ -12,6 +12,7 @@ import os, re, json, time, urllib.request, urllib.error, urllib.parse
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from html.parser import HTMLParser
+import segments
 
 
 # ---------- 轻量 HTML DOM 解析（仅用 Python 标准库，免第三方依赖） ----------
@@ -337,12 +338,13 @@ def main():
     print(f'[{ts}] 开始抓取...', flush=True)
 
     details_cache = load_json(os.path.join(DATA_DIR, 'details_cache.json'), {})
+    no_map = load_json(os.path.join(DATA_DIR, 'house_no_map.json'), {})  # "pid|楼栋|房号" -> house_id
     history = load_json(os.path.join(DATA_DIR, 'history.json'), [])
     prev_snap = load_json(os.path.join(DATA_DIR, 'prev_snapshot.json'), {'units': {}})
     prev_units = prev_snap.get('units', {})
 
     projects_out = []
-    current_units = {}   # house_id -> (code, 描述)
+    current_units = {}   # key -> (code, desc, status, category)
     detail_tasks = []
 
     for p in PROJECTS:
@@ -354,9 +356,13 @@ def main():
             b_out.append(b)
             for u in b['units']:
                 key = u['house_id'] or f"{b['id']}|{u['no']}"
-                current_units[key] = (u['code'], f"{p['name']}·{b['name']}·{u['no']}", u['status'])
-                if u['house_id'] and u['house_id'] not in details_cache:
-                    detail_tasks.append((u['house_id'], p['id'], u['no']))
+                desc = f"{p['name']}·{b['name']}·{u['no']}"
+                current_units[key] = (u['code'], desc, u['status'], b['category'])
+                map_key = f"{p['id']}|{b['name']}|{u['no']}"
+                if u['house_id']:
+                    no_map[map_key] = u['house_id']
+                    if u['house_id'] not in details_cache:
+                        detail_tasks.append((u['house_id'], p['id'], u['no']))
             print(f'    楼栋 {b["name"]}: {b["unit_count"]} 套 / 已签约 {b["signed_count"]}', flush=True)
 
         # 项目汇总
@@ -388,22 +394,55 @@ def main():
                 if done % 200 == 0:
                     print(f'    已完成 {done}/{len(detail_tasks)}', flush=True)
         save_json(os.path.join(DATA_DIR, 'details_cache.json'), details_cache)
+    save_json(os.path.join(DATA_DIR, 'house_no_map.json'), no_map)
 
-    # 关联详情到逐套
+    # 关联详情到逐套（已签约房源虽无 houseId，但可通过房号映射复用历史缓存）
     for p in projects_out:
         for b in p['buildings']:
             for u in b['units']:
-                if u['house_id'] in details_cache:
-                    u['detail'] = details_cache[u['house_id']]
+                hid = u['house_id'] or no_map.get(f"{p['id']}|{b['name']}|{u['no']}")
+                if hid in details_cache:
+                    u['detail'] = details_cache[hid]
+                    u['detail_house_id'] = hid
+
+    # 为每个住宅房源归属面积段（81/97/112/126），车位/库房标注其业态
+    desc_seg = segments.assign_segments(projects_out)
 
     # 与上次快照对比：新增签约明细（首次抓取仅建立基线，不计新增）
     new_signed = []
     if prev_units:
-        for key, (code, desc, status) in current_units.items():
+        for key, (code, desc, status, category) in current_units.items():
             prev = prev_units.get(key)
             prev_code = prev[0] if isinstance(prev, list) else (prev if isinstance(prev, str) else None)
             if code == 'S' and prev_code != 'S':
-                new_signed.append({'key': key, 'desc': desc, 'status': status})
+                pid_s, bname_s, uno_s = desc.split('·', 2)
+                area = price = layout = None
+                for p in projects_out:
+                    if p['name'] != pid_s:
+                        continue
+                    for b in p['buildings']:
+                        if b['name'] != bname_s:
+                            continue
+                        for u in b['units']:
+                            if u['no'] == uno_s and u.get('detail'):
+                                d = u['detail']
+                                area = d.get('area')
+                                price = d.get('unit_price')
+                                layout = d.get('layout')
+                                break
+                new_signed.append({'key': key, 'desc': desc, 'status': status, 'category': category,
+                                   'project': pid_s, 'building': bname_s, 'no': uno_s,
+                                   'area': area, 'listed_price': price, 'layout': layout,
+                                   'area_seg': desc_seg.get(desc)})
+
+    # 分业态新增统计
+    new_by_category = {}
+    for n in new_signed:
+        c = new_by_category.setdefault(n['category'], {'count': 0, 'units': []})
+        c['count'] += 1
+        c['units'].append(n['desc'])
+    new_counts = {cat: new_by_category.get(cat, {}).get('count', 0) for cat in ('住宅', '车位', '库房')}
+
     # 写入紧凑快照
     compact = {k: v[0] for k, v in current_units.items()}
     save_json(os.path.join(SNAP_DIR, f'{snap_name}.json'), {'ts': ts, 'units': compact})
@@ -429,6 +468,41 @@ def main():
             c['units'] += b['unit_count']
             c['signed'] += b['signed_count']
 
+    # 面积段汇总（住宅）：批准/已签约套数、拟售均价
+    seg_stats = {}
+    for p in projects_out:
+        for b in p['buildings']:
+            if b.get('category') != '住宅':
+                continue
+            for u in b['units']:
+                sg = u.get('area_seg')
+                if not isinstance(sg, int):
+                    continue
+                s = seg_stats.setdefault(sg, {'seg': sg, 'units': 0, 'signed': 0,
+                                              'listed_sum': 0.0, 'listed_n': 0})
+                s['units'] += 1
+                if u['signed']:
+                    s['signed'] += 1
+                lp = (u.get('detail') or {}).get('unit_price')
+                if lp:
+                    s['listed_sum'] += lp
+                    s['listed_n'] += 1
+    for s in seg_stats.values():
+        s['listed_avg'] = round(s['listed_sum'] / s['listed_n'], 2) if s['listed_n'] else None
+        del s['listed_sum'], s['listed_n']
+
+    # 由官方累计「签约面积 × 成交均价」反推本批次新增成交金额与均价，并尽量归属面积段
+    seg_listed_avg = {sg: s['listed_avg'] for sg, s in seg_stats.items() if s.get('listed_avg')}
+    price_delta = segments.infer_price_delta(
+        {'projects': {p['id']: {'name': p['name'], 'label': p['label'], 'stats': p['stats']}
+                      for p in projects_out}, 'new_units': [n['desc'] for n in new_signed]},
+        history[-1] if history else None, desc_seg, segments.build_desc_info(projects_out), seg_listed_avg)
+
+    seg_new = {}
+    for d in price_delta:
+        if d['category'] == '住宅' and d.get('seg_attributed'):
+            seg_new[str(d['seg'])] = seg_new.get(str(d['seg']), 0) + d['delta_count']
+
     hist_item = {
         'ts': ts, 'snap': snap_name,
         'total_signed': all_signed, 'total_units': all_units,
@@ -436,7 +510,12 @@ def main():
         'residential_units': by_cat.get('住宅', {}).get('units', 0),
         'weighted_price': weighted_price,
         'new_signed_count': len(new_signed),
+        'new_by_category': new_by_category,
+        'new_counts': new_counts,
         'new_units': [n['desc'] for n in new_signed],
+        'price_delta': price_delta,
+        'new_by_seg': seg_new,
+        'seg_stats': seg_stats,
         'projects': {p['id']: {
             'name': p['name'], 'label': p['label'],
             'signed': p['summary']['total_signed'],
@@ -454,8 +533,11 @@ def main():
                    'residential_signed': by_cat.get('住宅', {}).get('signed', 0),
                    'residential_units': by_cat.get('住宅', {}).get('units', 0),
                    'by_category': by_cat,
-                   'weighted_price': weighted_price, 'new_signed_count': len(new_signed)},
+                   'weighted_price': weighted_price, 'new_signed_count': len(new_signed),
+                   'new_counts': new_counts, 'new_by_category': new_by_category},
         'new_signed': new_signed,
+        'price_delta': price_delta,
+        'seg_stats': seg_stats,
         'history': history,
     }
     save_json(os.path.join(DATA_DIR, 'latest.json'), latest)
@@ -466,10 +548,14 @@ def main():
         f.write(';')
 
     print(f'[{ts}] 完成：共 {len(projects_out)} 证 / {all_units} 套 / 已签约 {all_signed} 套 '
-          f'/ 新增签约 {len(new_signed)} 套 / 加权均价 {weighted_price}', flush=True)
+          f'/ 新增 住宅{new_counts["住宅"]} 车位{new_counts["车位"]} 库房{new_counts["库房"]} '
+          f'/ 加权均价 {weighted_price}', flush=True)
+    for d in price_delta:
+        print(f'   反推 {d["project"]} {d["usage"]}: +{d["delta_count"]}套/{d["delta_area"]}㎡ '
+              f'金额≈{d["delta_amount"]:,.0f}元 均价≈{d["delta_avg_price"]:,.2f}元/㎡ (±{d["error"]})', flush=True)
     if new_signed:
         for n in new_signed[:20]:
-            print('   +', n['desc'])
+            print('   +', n['category'], n['desc'])
 
 
 if __name__ == '__main__':
